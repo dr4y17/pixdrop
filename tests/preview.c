@@ -99,12 +99,12 @@ int main(int argc, char **argv) {
     outdir = argc > 1 ? argv[1] : ".";
     font_init();
     animOn = 1; animNext = 0;
-    base(0); Tm = 0; run(3.0, WIN_H0);
+    base(1); Tm = 0; run(3.0, WIN_H0);
     hs_on(); A.hs = HSU_STARTING; run(1.2, WIN_H0); hs_on(); run(2.5, WIN_H0);
     click(56 + 200, 72 + 34 + 16 + 24 + 6); run(1.6, WIN_H0);
     phone_on(); run(2.0, WIN_H0);
     for (int k = 0; k <= 60; k++) { xfer(DIR_UP, k / 60.0, L"IMG_4821.HEIC", 1 + k / 20, 3); run(1 / 15.0 * 1.5, WIN_H0); }
-    A.busy = 0; A.okCount = 3; A.result = RES_OK; wcscpy(A.jobMsg, L"Принято 3 файлов, 400.0 MB"); A.lastFile[0] = L'x'; ui_job_finished(RES_OK); run(2.5, WIN_H0);
+    A.busy = 0; A.okCount = 3; A.result = RES_OK; wcscpy(A.jobMsg, L"Received 3 files, 400.0 MB"); A.lastFile[0] = L'x'; ui_job_finished(RES_OK); run(2.5, WIN_H0);
     animOn = 0;
 
     const char *suf[3] = {"ru", "en", "zh"};
