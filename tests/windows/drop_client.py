@@ -1,3 +1,4 @@
+import struct
 import sys, os, json, socket, hashlib, http.client, urllib.parse, time, threading
 
 host, port, token, recv_dir = sys.argv[1], int(sys.argv[2]), sys.argv[3], (sys.argv[4] if len(sys.argv) > 4 else None)
@@ -14,7 +15,9 @@ def req(method, path, body=None, headers=None, cookie=True):
     if cookie: h['Cookie'] = 'pxd=' + token
     c.request(method, path, body=body, headers=h)
     r = c.getresponse(); data = r.read(); c.close()
-    return r.status, dict(r.getheaders()), data
+    hd = {}
+    for k, v in r.getheaders(): hd[k] = hd[k] + ', ' + v if k in hd else v
+    return r.status, hd, data
 
 def upload(name, data, b=1, i=0, c=1, t=None):
     q = urllib.parse.urlencode({'n': name, 's': len(data), 'b': b, 'i': i, 'c': c, 't': t if t is not None else len(data)})
@@ -30,7 +33,46 @@ check('wrong token link -> 403', st == 403, str(st))
 st, h, d = req('GET', '/', headers={'Cookie': 'pxd=AAAAAAAAAA'}, cookie=False)
 check('wrong cookie -> 403', st == 403, str(st))
 st, h, d = req('GET', '/s/' + token, headers={'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)'}, cookie=False)
-check('QR link sets cookie and redirects', st == 302 and ('pxd=' + token) in h.get('Set-Cookie', '') and 'HttpOnly' in h.get('Set-Cookie', ''), str(st))
+check('QR link serves page and sets cookie', st == 200 and b'PIXDROP' in d and ('pxd=' + token) in h.get('Set-Cookie', '') and 'SameSite=Lax' in h.get('Set-Cookie', ''), str(st))
+check('page tells its language (cookie)', 'pxl=en' in h.get('Set-Cookie', ''), h.get('Set-Cookie', ''))
+check('CSP allows name switch', 'pixdrop.local' in h.get('Content-Security-Policy', ''), h.get('Content-Security-Policy', '')[:60])
+for sz in (180, 192, 512):
+    st2, h2, d2 = req('GET', '/icon-%d.png' % sz, cookie=False)
+    check('icon %d public png' % sz, st2 == 200 and d2[:8] == b'\x89PNG\r\n\x1a\n' and h2.get('Content-Type') == 'image/png', '%d %d bytes' % (st2, len(d2)))
+st2, h2, d2 = req('GET', '/ping.gif?k=' + token, cookie=False)
+check('ping.gif with key', st2 == 200 and d2[:6] == b'GIF89a', str(st2))
+st2, h2, d2 = req('GET', '/ping.gif?k=AAAAAAAAAA', cookie=False)
+check('ping.gif wrong key -> 403', st2 == 403, str(st2))
+st2, h2, d2 = req('GET', '/manifest.json?k=' + token, cookie=False)
+mj = json.loads(d2) if st2 == 200 else {}
+check('manifest start_url carries key', mj.get('start_url') == '/s/' + token and mj.get('display') == 'standalone', str(mj.get('start_url')))
+st2, h2, d2 = req('GET', '/manifest.json', cookie=False)
+check('manifest without key -> 403', st2 == 403, str(st2))
+
+def mdns_query(name):
+    probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); probe.connect(('224.0.0.251', 5353)); myip = probe.getsockname()[0]; probe.close()
+    q = struct.pack('>HHHHHH', 0x1234, 0, 1, 0, 0, 0) + b''.join(bytes([len(x)]) + x.encode() for x in name.split('.')) + b'\x00' + struct.pack('>HH', 1, 1)
+    u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); u.settimeout(2)
+    u.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, socket.inet_aton(myip))
+    u.bind((myip, 0))
+    u.sendto(q, ('224.0.0.251', 5353))
+    t0 = time.time()
+    while time.time() - t0 < 2:
+        try: d, src = u.recvfrom(1500)
+        except socket.timeout: break
+        if len(d) >= 16 and d[:2] == b'\x12\x34' and d[2] & 0x80 and struct.unpack('>H', d[6:8])[0] >= 1:
+            return myip, socket.inet_ntoa(d[-4:])
+    return myip, None
+myip, got = mdns_query('PixDrop.local')
+check('mDNS answers pixdrop.local', got == myip, '%s -> %s' % (myip, got))
+myip, got = mdns_query('other.local')
+check('mDNS ignores other names', got is None, str(got))
+st, h, d = req('GET', '/api/state?k=' + token, cookie=False)
+check('state with key param, no cookie', st == 200 and b'"pc"' in d, str(st))
+st, h, d = req('GET', '/api/state?k=AAAAAAAAAA', cookie=False)
+check('wrong key param -> 403', st == 403, str(st))
+st, h, d = req('GET', '/f/0?k=' + token, cookie=False)
+check('download with key param, no cookie', st in (200, 404, 416), str(st))
 st, h, d = req('GET', '/', headers={'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)'})
 check('page served with cookie', st == 200 and b'PIXDROP' in d and 'text/html' in h.get('Content-Type', ''), '%d bytes' % len(d))
 st, h, d = req('GET', '/api/state')
@@ -75,6 +117,7 @@ if recv_dir:
     check('aborted upload leaves nothing', not left, str(left))
 
 st, h, d = req('GET', '/api/state'); j = json.loads(d)
+check('state tells app language', j.get('lang') == 'en', str(j.get('lang')))
 files = j['files']; rev = j['rev']
 check('shared files listed', len(files) >= 2, str([f['n'] for f in files]))
 for f in files[:2]:

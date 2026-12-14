@@ -2,6 +2,7 @@
 #include <stdint.h>
 #include <wchar.h>
 #define HTTP_PORT 47830
+#define MDNS_NAME "pixdrop"
 typedef struct { void (*job_done)(int result); void (*phone)(int idx); } HttpCallbacks;
 int  http_start(const HttpCallbacks *cb, uint16_t port);
 void http_stop(void);

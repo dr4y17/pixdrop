@@ -2,6 +2,12 @@
 <html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#000000">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="PixDrop">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<link rel="apple-touch-icon" href="/icon-180.png">
+<link rel="icon" type="image/png" href="/icon-192.png">
 <title>PixDrop</title>
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
@@ -41,6 +47,8 @@ a.dl:active{background:#ffb060}
 .qitem{margin-bottom:8px}
 .qitem .t{display:flex;justify-content:space-between;gap:8px;font-size:12px}
 .qitem .t span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-transform:none}
+.a2hs{display:none;align-items:center;gap:10px;margin:0 0 14px;padding:9px 10px;border:2px dashed #a0561a;font-size:11px;color:#ffb060}
+.a2hs span{flex:1}.a2hs b{color:#ff8a1e;font-size:16px;cursor:pointer;padding:0 4px}
 footer{text-align:center;font-size:10px;color:#4a2608;margin-top:26px}
 </style></head>
 <body><div class="wrap">
@@ -48,6 +56,7 @@ footer{text-align:center;font-size:10px;color:#4a2608;margin-top:26px}
 <div class="dev"><div class="lcdbox"><canvas id="lcd" width="128" height="44"></canvas></div></div>
 <label class="big" id="pick"><span id="pickt"></span><input type="file" id="file" multiple></label>
 <div class="hint" id="hint"></div>
+<div class="a2hs" id="a2hs"><span id="a2hst"></span><b id="a2hsx">×</b></div>
 <div id="queue"></div>
 <h2><span id="fromt"></span><span id="cnt"></span></h2>
 <div id="files"></div>
@@ -55,28 +64,46 @@ footer{text-align:center;font-size:10px;color:#4a2608;margin-top:26px}
 </div>
 <script>
 "use strict";
-const LG=(navigator.language||"en").slice(0,2);
+const LC=(document.cookie.match(/(?:^|; )pxl=(ru|en|zh)/)||[])[1],LG=LC||(navigator.language||"en").slice(0,2);
 const TX={
-ru:{send:"ОТПРАВИТЬ НА ПК",sending:"ОТПРАВЛЯЮ",hint:"ФОТО, ВИДЕО, ЛЮБЫЕ ФАЙЛЫ",from:"С КОМПЬЮТЕРА",empty:"ПЕРЕТАЩИТЕ ФАЙЛЫ В ОКНО PIXDROP НА ПК",dl:"СКАЧАТЬ",lost:"НЕТ СВЯЗИ",done:"ГОТОВО!",err:"ОШИБКА",nospace:"НА ПК НЕТ МЕСТА",keep:"НЕ ЗАКРЫВАЙТЕ СТРАНИЦУ",hello:"ПРИВЕТ!",got:"ДОШЛО",sent:"ОТПРАВЛЕНО",of:"ИЗ",reload:"СПИСОК ОБНОВИЛСЯ"},
-en:{send:"SEND TO PC",sending:"SENDING",hint:"PHOTOS, VIDEOS, ANY FILES",from:"FROM THE PC",empty:"DROP FILES INTO THE PIXDROP WINDOW ON THE PC",dl:"DOWNLOAD",lost:"OFFLINE",done:"DONE!",err:"ERROR",nospace:"PC IS OUT OF SPACE",keep:"KEEP THIS PAGE OPEN",hello:"HELLO!",got:"ARRIVED",sent:"SENT",of:"OF",reload:"LIST CHANGED"},
-zh:{send:"发送到电脑",sending:"发送中",hint:"照片、视频、任何文件",from:"来自电脑",empty:"把文件拖到电脑上的 PIXDROP 窗口",dl:"下载",lost:"已断开",done:"完成！",err:"错误",nospace:"电脑空间不足",keep:"请不要关闭此页面",hello:"你好！",got:"已送达",sent:"已发送",of:"/",reload:"列表已更新"}};
+ru:{send:"ОТПРАВИТЬ НА ПК",sending:"ОТПРАВЛЯЮ",hint:"ФОТО, ВИДЕО, ЛЮБЫЕ ФАЙЛЫ",from:"С КОМПЬЮТЕРА",empty:"ПЕРЕТАЩИТЕ ФАЙЛЫ В ОКНО PIXDROP НА ПК",dl:"СКАЧАТЬ",lost:"НЕТ СВЯЗИ",done:"ГОТОВО!",err:"ОШИБКА",nospace:"НА ПК НЕТ МЕСТА",keep:"НЕ ЗАКРЫВАЙТЕ СТРАНИЦУ",hello:"ПРИВЕТ!",got:"ДОШЛО",sent:"ОТПРАВЛЕНО",of:"ИЗ",reload:"СПИСОК ОБНОВИЛСЯ",ios:"ЗНАЧОК НА ЭКРАН: ПОДЕЛИТЬСЯ ⎋ → НА ЭКРАН «ДОМОЙ»",andr:"ЗНАЧОК НА ЭКРАН: МЕНЮ ⋮ → ДОБАВИТЬ НА ГЛ. ЭКРАН"},
+en:{send:"SEND TO PC",sending:"SENDING",hint:"PHOTOS, VIDEOS, ANY FILES",from:"FROM THE PC",empty:"DROP FILES INTO THE PIXDROP WINDOW ON THE PC",dl:"DOWNLOAD",lost:"OFFLINE",done:"DONE!",err:"ERROR",nospace:"PC IS OUT OF SPACE",keep:"KEEP THIS PAGE OPEN",hello:"HELLO!",got:"ARRIVED",sent:"SENT",of:"OF",reload:"LIST CHANGED",ios:"HOME SCREEN ICON: SHARE ⎋ → ADD TO HOME SCREEN",andr:"HOME SCREEN ICON: MENU ⋮ → ADD TO HOME SCREEN"},
+zh:{send:"发送到电脑",sending:"发送中",hint:"照片、视频、任何文件",from:"来自电脑",empty:"把文件拖到电脑上的 PIXDROP 窗口",dl:"下载",lost:"已断开",done:"完成！",err:"错误",nospace:"电脑空间不足",keep:"请不要关闭此页面",hello:"你好！",got:"已送达",sent:"已发送",of:"/",reload:"列表已更新",ios:"添加到主屏幕：分享 ⎋ → 添加到主屏幕",andr:"添加到主屏幕：菜单 ⋮ → 添加到主屏幕"}};
 const L=TX[LG]||TX.en;
 const $=id=>document.getElementById(id);
+const KM=location.pathname.match(/^\/s\/([A-Za-z0-9]+)/),KQ=KM?"k="+KM[1]:"",KA=KQ?"&"+KQ:"";
+(function(){
+ if(KM){const ml=document.createElement("link");ml.rel="manifest";ml.href="/manifest.json?"+KQ;document.head.appendChild(ml)}
+ if(KM&&/^\d+\.\d+\.\d+\.\d+$/.test(location.hostname)){
+  const host="pixdrop.local"+(location.port?":"+location.port:""),im=new Image();let done=false;
+  const t=setTimeout(()=>{done=true;im.src=""},2500);
+  im.onload=()=>{if(done)return;clearTimeout(t);location.replace("http://"+host+"/s/"+KM[1])};
+  im.onerror=()=>{clearTimeout(t)};
+  im.src="http://"+host+"/ping.gif?"+KQ+"&_="+Date.now();
+ }
+ const sa=navigator.standalone||matchMedia("(display-mode: standalone)").matches,ios=/iPhone|iPad|iPod/.test(navigator.userAgent),andr=/Android/.test(navigator.userAgent);
+ let hid=false;try{hid=localStorage.getItem("pxd_a2hs")=="1"}catch(e){}
+ if(!sa&&!hid&&(ios||andr)&&!/^\d+\.\d+\.\d+\.\d+$/.test(location.hostname)){
+  document.getElementById("a2hst").textContent=ios?L.ios:L.andr;document.getElementById("a2hs").style.display="flex";
+  document.getElementById("a2hsx").onclick=()=>{document.getElementById("a2hs").style.display="none";try{localStorage.setItem("pxd_a2hs","1")}catch(e){}};
+ }
+})();
 $("pickt").textContent=L.send;$("hint").textContent=L.hint;$("fromt").textContent=L.from;
 function sz(b){return b>=1073741824?(b/1073741824).toFixed(1)+" GB":b>=1048576?(b/1048576).toFixed(1)+" MB":b>=1024?Math.round(b/1024)+" KB":b+" B"}
 function esc(s){return s.replace(/[&<>"']/g,c=>"&#"+c.charCodeAt(0)+";")}
 let rev=-1,online=true,mood="idle",moodT=0,pct=-1,msg=L.hello;
 function setMood(m,t){mood=m;moodT=performance.now();if(t!==undefined)msg=t}
 async function poll(){
- try{const r=await fetch("/api/state",{cache:"no-store"});if(r.status==403){location.reload();return}
- const j=await r.json();online=true;$("pc").textContent="→ "+j.pc;$("pc").className="chip";
+ try{const r=await fetch("/api/state"+(KQ?"?"+KQ:""),{cache:"no-store"});if(r.status==403){location.href="/";return}
+ const j=await r.json();online=true;
+ if(j.lang&&TX[j.lang]&&j.lang!==LG){let s="";try{s=sessionStorage.getItem("pxl_r")||""}catch(e){}if(s!==j.lang){try{sessionStorage.setItem("pxl_r",j.lang)}catch(e){}location.reload();return}}$("pc").textContent="→ "+j.pc;$("pc").className="chip";
  if(j.rev!==rev){rev=j.rev;render(j.files)}}
  catch(e){online=false;$("pc").textContent=L.lost;$("pc").className="chip off"}
 }
 function render(f){
  $("cnt").textContent=f.length?f.length:"";
  if(!f.length){$("files").innerHTML='<div class="empty">'+esc(L.empty)+"</div>";return}
- $("files").innerHTML=f.map(x=>{const n=x.n.split("/").pop();return '<div class="row"><span class="ic">▤</span><span class="n" title="'+esc(x.n)+'">'+esc(n)+'</span><span class="s">'+sz(x.s)+'</span><a class="dl" href="/f/'+x.i+"?r="+rev+'" download="'+esc(n)+'">'+L.dl+"</a></div>"}).join("");
+ $("files").innerHTML=f.map(x=>{const n=x.n.split("/").pop();return '<div class="row"><span class="ic">▤</span><span class="n" title="'+esc(x.n)+'">'+esc(n)+'</span><span class="s">'+sz(x.s)+'</span><a class="dl" href="/f/'+x.i+"?r="+rev+KA+'" download="'+esc(n)+'">'+L.dl+"</a></div>"}).join("");
 }
 let wake=null;
 async function lock(on){try{if(on&&"wakeLock"in navigator&&!wake)wake=await navigator.wakeLock.request("screen");if(!on&&wake){wake.release();wake=null}}catch(e){}}
@@ -92,7 +119,7 @@ $("file").addEventListener("change",async e=>{
   rows[i].scrollIntoView({block:"nearest"});
   const res=await new Promise(res=>{
    const x=new XMLHttpRequest();
-   x.open("POST","/api/up?n="+encodeURIComponent(f.name)+"&s="+f.size+"&b="+batch+"&i="+i+"&c="+files.length+"&t="+total);
+   x.open("POST","/api/up?n="+encodeURIComponent(f.name)+"&s="+f.size+"&b="+batch+"&i="+i+"&c="+files.length+"&t="+total+KA);
    x.upload.onprogress=ev=>{const p=f.size?ev.loaded/f.size:1;fill.style.width=(p*100)+"%";lab.textContent=Math.floor(p*100)+"%";
     pct=total?(doneB+ev.loaded)/total:1;$("pickt").textContent=L.sending+" "+(i+1)+" "+L.of+" "+files.length+" · "+Math.floor(pct*100)+"%"};
    x.onload=()=>{let j={};try{j=JSON.parse(x.responseText)}catch(e){}res({ok:x.status==200&&j.ok,code:x.status,err:j.err})};

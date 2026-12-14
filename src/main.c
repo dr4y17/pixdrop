@@ -14,6 +14,7 @@
 #include "gfx.h"
 #include "http.h"
 #include "hotspot.h"
+#include "mdns.h"
 
 #define WM_NETDONE (WM_APP + 1)
 #define WM_PHONE (WM_APP + 2)
@@ -73,6 +74,17 @@ static void load_settings(void) {
     GetPrivateProfileStringW(L"pixdrop", L"dir", L"", A.recvDir, 520, iniPath);
     if (!A.recvDir[0]) default_dir(A.recvDir);
     DWORD n = 64; if (!GetComputerNameW(A.myName, &n)) wcscpy(A.myName, L"PC");
+}
+static void load_key(void) {
+    wchar_t k[32] = L"";
+    GetPrivateProfileStringW(L"pixdrop", L"key", L"", k, 32, iniPath);
+    if (wcslen(k) != 10) return;
+    for (int i = 0; i < 10; i++) if (!wcschr(L"ABCDEFGHJKLMNPQRSTUVWXYZ23456789", k[i])) return;
+    for (int i = 0; i < 11; i++) A.token[i] = (char)k[i];
+}
+static void save_key(void) {
+    wchar_t k[16]; swprintf(k, 16, L"%hs", A.token);
+    WritePrivateProfileStringW(L"pixdrop", L"key", k, iniPath);
 }
 void plat_save_settings(void) {
     wchar_t v[8];
@@ -145,7 +157,8 @@ static void scan_ips(NetInfo *ni) {
 static void make_url(void) {
     const wchar_t *ip = A.hs == HSU_ON && A.hsIp[0] ? A.hsIp : A.nips ? A.ips[A.ipSel % A.nips] : NULL;
     if (!ip || !A.port) { A.url[0] = 0; return; }
-    snprintf(A.url, sizeof A.url, "http://%ls:%u/s/%s", ip, A.port, A.token);
+    if (A.port == 80) snprintf(A.url, sizeof A.url, "http://%ls/s/%s", ip, A.token);
+    else snprintf(A.url, sizeof A.url, "http://%ls:%u/s/%s", ip, A.port, A.token);
 }
 
 static void apply_netinfo(NetInfo *ni) {
@@ -233,6 +246,7 @@ void plat_close(void) {
     ShowWindow(g_hwnd, SW_HIDE);
     http_cancel();
     http_stop();
+    mdns_stop();
     workerStop = 1; SetEvent(wakeEv);
     if (A.hsByUs && A.hsOffOnExit && A.hs == HSU_ON) { HsInfo h; hs_stop(&h); }
     DestroyWindow(g_hwnd);
@@ -547,6 +561,7 @@ static int cli_serve(int argc, wchar_t **argv) {
     HttpCallbacks cb = {cli_done, NULL};
     if (!http_start(&cb, (uint16_t)port)) { cprint(L"error: cannot start server\r\n"); for (int i = 0; i < logN; i++) cprint(L"%ls\r\n", log_line(i)); return 4; }
     for (int i = 2; i < argc; i++) if (!wcscmp(argv[i], L"--share") && i + 1 < argc) share_add(argv[++i]);
+    mdns_start(MDNS_NAME);
     NetInfo ni = {0}; scan_ips(&ni);
     cprint(L"token %hs port %u dir %ls shared %d\r\n", A.token, A.port, A.recvDir, A.nitems);
     cprint(L"url http://127.0.0.1:%u/s/%hs\r\n", A.port, A.token);
@@ -562,6 +577,7 @@ static int cli_serve(int argc, wchar_t **argv) {
     for (int i = 0; i < 30 && A.busy; i++) { Sleep(100); http_tick(0.1); }
     if (!cliVerbose) while (seen < logN) cprint(L"%ls\r\n", log_line(seen++));
     http_stop();
+    mdns_stop();
     if (!rc && cliBad) rc = cliBad == RES_CANCEL ? 6 : 4;
     cprint(L"result %d jobs %d\r\n", rc, cliJobs);
     return rc;
@@ -613,7 +629,10 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE hp, PWSTR cmdl, int show) {
     if (cw) cw(g_hwnd, taskbarMsg, 1, NULL);
     DragAcceptFiles(g_hwnd, TRUE);
     HttpCallbacks cb = {cb_done, cb_phone};
-    if (!http_start(&cb, 0)) ui_set_status(ST_ERR, L"%ls", L3(L"НЕ УДАЛОСЬ ЗАПУСТИТЬ СЕРВЕР (СМ. ЛОГ)", L"SERVER START FAILED (SEE LOG)", L"服务器启动失败（见日志）"));
+    load_key();
+    int started = http_start(&cb, 0);
+    if (started) { save_key(); mdns_start(MDNS_NAME); }
+    if (!started) ui_set_status(ST_ERR, L"%ls", L3(L"НЕ УДАЛОСЬ ЗАПУСТИТЬ СЕРВЕР (СМ. ЛОГ)", L"SERVER START FAILED (SEE LOG)", L"服务器启动失败（见日志）"));
     A.fw = -1; A.hs = HSU_NONE;
     CloseHandle(CreateThread(NULL, 0, fw_thread, NULL, 0, NULL));
     wakeEv = CreateEventW(NULL, FALSE, FALSE, NULL);

@@ -10,6 +10,7 @@
 #include "http.h"
 
 #include "page.inc"
+#include "webicon.inc"
 
 #define CHUNK (1 << 20)
 #define MAX_CONN 48
@@ -245,7 +246,11 @@ static int body_read(Req *r, char *dst, int want) {
     return recv(r->s, dst, want, 0);
 }
 
+static int qparam(const char *path, const char *key, char *o, int n);
+
 static int authed(Req *r) {
+    char k[64];
+    if (qparam(r->path, "k", k, sizeof k) && !strcmp(k, A.token)) return 1;
     char want[40]; snprintf(want, sizeof want, "pxd=%s", A.token);
     for (const char *p = r->cookie; (p = strstr(p, want)); p++) {
         char after = p[strlen(want)];
@@ -294,13 +299,15 @@ static void json_str(char *o, size_t cap, size_t *pos, const char *s) {
 }
 static void utf8(char *o, int n, const wchar_t *s) { if (!WideCharToMultiByte(CP_UTF8, 0, s, -1, o, n, NULL, NULL)) o[0] = 0; o[n - 1] = 0; }
 
+static const char *lang_code(void) { return A.lang == 2 ? "zh" : A.lang == 1 ? "en" : "ru"; }
+
 static void api_state(Req *r) {
     size_t cap = 256 + (size_t)A.nitems * 900, pos = 0;
     char *o = malloc(cap), tmp[800];
     utf8(tmp, sizeof tmp, A.myName);
     pos += (size_t)snprintf(o, cap, "{\"pc\":");
     json_str(o, cap, &pos, tmp);
-    pos += (size_t)snprintf(o + pos, cap - pos, ",\"rev\":%d,\"busy\":%d,\"files\":[", A.itemsRev, A.busy);
+    pos += (size_t)snprintf(o + pos, cap - pos, ",\"lang\":\"%s\",\"rev\":%d,\"busy\":%d,\"files\":[", lang_code(), A.itemsRev, A.busy);
     EnterCriticalSection(&cs);
     for (int i = 0; i < A.nitems; i++) {
         utf8(tmp, sizeof tmp, A.items[i].name);
@@ -502,6 +509,9 @@ static const char DENIED[] = "<!doctype html><meta charset=utf-8><meta name=view
     "<body style='background:#000;color:#ff8a1e;font:700 18px monospace;text-align:center;padding:60px 20px;text-transform:uppercase'>"
     "<div style='font-size:34px;letter-spacing:4px'>PIXDROP</div><p>Отсканируйте QR-код в окне PixDrop ещё раз</p><p>Scan the QR code in the PixDrop window again</p><p>请重新扫描 PixDrop 窗口中的二维码</p>";
 
+static const char CSP[] = "Content-Security-Policy: default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' data: http://" MDNS_NAME ".local http://" MDNS_NAME ".local:*; manifest-src 'self'\r\n";
+static const unsigned char PING_GIF[] = {0x47,0x49,0x46,0x38,0x39,0x61,1,0,1,0,0x80,0,0,0,0,0,0xff,0xff,0xff,0x21,0xf9,4,1,0,0,0,0,0x2c,0,0,0,0,1,0,1,0,0,2,2,0x44,1,0,0x3b};
+
 static DWORD WINAPI conn_thread(void *pv) {
     Req *r = pv;
     DWORD to = 60000; setsockopt(r->s, SOL_SOCKET, SO_RCVTIMEO, (char *)&to, sizeof to); setsockopt(r->s, SOL_SOCKET, SO_SNDTIMEO, (char *)&to, sizeof to);
@@ -509,15 +519,26 @@ static DWORD WINAPI conn_thread(void *pv) {
     if (!read_headers(r)) goto out;
     char tokpath[40]; snprintf(tokpath, sizeof tokpath, "/s/%s", A.token);
     if (!strcmp(r->method, "GET") && !strncmp(r->path, tokpath, strlen(tokpath)) && (r->path[strlen(tokpath)] == 0 || r->path[strlen(tokpath)] == '?')) {
-        char ex[200]; snprintf(ex, sizeof ex, "Set-Cookie: pxd=%s; Path=/; HttpOnly; SameSite=Strict\r\nLocation: /\r\n", A.token);
-        respond(r->s, 302, "text/plain", ex, NULL, 0);
+        char ex[480]; snprintf(ex, sizeof ex, "Set-Cookie: pxd=%s; Path=/; HttpOnly; SameSite=Lax\r\nSet-Cookie: pxl=%s; Path=/; SameSite=Lax\r\nReferrer-Policy: no-referrer\r\n%s", A.token, lang_code(), CSP);
+        respond(r->s, 200, "text/html; charset=utf-8", ex, PAGE, (int64_t)sizeof PAGE - 1);
         client_touch(r->ip, r->ua);
         goto out;
     }
     if (!strcmp(r->path, "/favicon.ico")) { respond(r->s, 404, "text/plain", NULL, NULL, 0); goto out; }
+    if (!strcmp(r->path, "/icon-180.png")) { respond(r->s, 200, "image/png", NULL, ICON180, sizeof ICON180); goto out; }
+    if (!strcmp(r->path, "/icon-192.png")) { respond(r->s, 200, "image/png", NULL, ICON192, sizeof ICON192); goto out; }
+    if (!strcmp(r->path, "/icon-512.png")) { respond(r->s, 200, "image/png", NULL, ICON512, sizeof ICON512); goto out; }
     if (!authed(r)) { respond(r->s, 403, "text/html; charset=utf-8", NULL, DENIED, (int64_t)strlen(DENIED)); goto out; }
     int ci = client_touch(r->ip, r->ua);
-    if (!strcmp(r->method, "GET") && (!strcmp(r->path, "/") || !strncmp(r->path, "/?", 2))) respond(r->s, 200, "text/html; charset=utf-8", "Content-Security-Policy: default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' data:\r\n", PAGE, (int64_t)sizeof PAGE - 1);
+    if (!strcmp(r->method, "GET") && (!strcmp(r->path, "/") || !strncmp(r->path, "/?", 2))) {
+        char ex[400]; snprintf(ex, sizeof ex, "Set-Cookie: pxl=%s; Path=/; SameSite=Lax\r\n%s", lang_code(), CSP);
+        respond(r->s, 200, "text/html; charset=utf-8", ex, PAGE, (int64_t)sizeof PAGE - 1);
+    }
+    else if (!strcmp(r->method, "GET") && !strncmp(r->path, "/ping.gif", 9)) respond(r->s, 200, "image/gif", NULL, PING_GIF, sizeof PING_GIF);
+    else if (!strcmp(r->method, "GET") && !strncmp(r->path, "/manifest.json", 14)) {
+        char m[600]; int n = snprintf(m, sizeof m, "{\"name\":\"PixDrop\",\"short_name\":\"PixDrop\",\"start_url\":\"/s/%s\",\"scope\":\"/\",\"display\":\"standalone\",\"background_color\":\"#000000\",\"theme_color\":\"#000000\",\"icons\":[{\"src\":\"/icon-192.png\",\"sizes\":\"192x192\",\"type\":\"image/png\"},{\"src\":\"/icon-512.png\",\"sizes\":\"512x512\",\"type\":\"image/png\",\"purpose\":\"any maskable\"}]}", A.token);
+        respond(r->s, 200, "application/manifest+json", NULL, m, n);
+    }
     else if (!strcmp(r->method, "GET") && !strncmp(r->path, "/api/state", 10)) api_state(r);
     else if (!strcmp(r->method, "POST") && !strncmp(r->path, "/api/up?", 8)) api_upload(r, ci);
     else if ((!strcmp(r->method, "GET") || !strcmp(r->method, "HEAD")) && !strncmp(r->path, "/f/", 3)) api_file(r, ci);
@@ -567,13 +588,14 @@ int http_start(const HttpCallbacks *cb, uint16_t port) {
     InitializeCriticalSection(&cs); InitializeCriticalSection(&nameCs);
     connSem = CreateSemaphoreW(NULL, MAX_CONN, MAX_CONN, NULL);
     WSADATA wd; if (WSAStartup(MAKEWORD(2, 2), &wd)) return 0;
-    make_token();
+    if (strlen(A.token) != 10) make_token();
     lsock = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     BOOL ex = TRUE; setsockopt(lsock, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, (char *)&ex, sizeof ex);
     struct sockaddr_in a = {0}; a.sin_family = AF_INET;
     uint16_t base = port ? port : HTTP_PORT;
     A.port = 0;
-    for (int i = 0; i < 20; i++) {
+    if (!port) { a.sin_port = htons(80); if (!bind(lsock, (struct sockaddr *)&a, sizeof a)) A.port = 80; }
+    for (int i = 0; i < 20 && !A.port; i++) {
         a.sin_port = htons((uint16_t)(base + i));
         if (!bind(lsock, (struct sockaddr *)&a, sizeof a)) { A.port = (uint16_t)(base + i); break; }
         if (port) break;
